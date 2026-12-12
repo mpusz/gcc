@@ -763,6 +763,15 @@ public:
   /* Used to detect that the last caret was printed at the same location.  */
   location_t m_last_location;
 
+  /* Experimental: while positive, every diagnostic but a fatal or internal
+     error is dropped, and the errors among them are counted in
+     m_silenced_count.  The C++ front end evaluates
+     std::meta::display_as and std::meta::explain annotations this way, in
+     the middle of reporting another diagnostic, where a diagnostic of their
+     own could not be reported.  */
+  int m_silence_depth;
+  int m_silenced_count;
+
 private:
   int m_lock;
 

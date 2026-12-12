@@ -349,7 +349,7 @@ Objective-C and Objective-C++ Dialects}.
 -fdiagnostics-show-nesting-levels
 -fdiagnostics-minimum-margin-width=@var{width}
 -fdiagnostics-parseable-fixits  -fdiagnostics-generate-patch
--fdiagnostics-show-template-tree  -fno-elide-type
+-fdiagnostics-show-template-tree  -fno-diagnostic-display-as  -fno-elide-type
 -fdiagnostics-path-format=@r{[}none@r{|}separate-events@r{|}inline-events@r{]}
 -fdiagnostics-show-path-depths
 -fno-show-column
@@ -6174,6 +6174,14 @@ such as:
 
 The parts that differ are highlighted with color (``double'' and
 ``float'' in this case).
+
+@opindex fdiagnostic-display-as
+@opindex fno-diagnostic-display-as
+@item -fno-diagnostic-display-as
+In the C++ frontend, with @option{-freflection}, a class type annotated
+with @code{std::meta::display_as@{^^F@}} (an experimental extension) is
+spelled in diagnostics as the text that @code{F<T>()} gives for the type
+@code{T}.  This option prints such types as they are declared instead.
 
 @opindex fno-elide-type
 @opindex felide-type

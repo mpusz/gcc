@@ -31,6 +31,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "c-family/c-pragma.h" // for parse_in
 #include "gimplify.h" // for unshare_expr
 #include "metafns.h"
+#include "fold-const.h" // for c_getstr
 
 static tree eval_is_function_type (tree);
 static tree eval_is_object_type (location_t, const constexpr_ctx *, tree,
@@ -3798,6 +3799,8 @@ eval_display_string_of (location_t loc, const constexpr_ctx *ctx, tree r,
 #pragma GCC diagnostic ignored "-Wformat-diag"
 #endif
   r = maybe_get_first_fn (r);
+  /* The program sees this text: std::meta::display_as does not apply.  */
+  temp_override<int> no_display_as (display_as_suppressed, 1);
   pretty_printer pp, *refpp = global_dc->get_reference_printer ();
   pp_format_decoder (&pp) = pp_format_decoder (refpp);
   pp.set_format_postprocessor (pp_format_postprocessor (refpp)->clone ());
@@ -9856,6 +9859,160 @@ reflection_function_template_p (const_tree x)
 {
   return (DECL_FUNCTION_TEMPLATE_P
 	  (OVL_FIRST (MAYBE_BASELINK_FUNCTIONS (const_cast<tree> (x)))));
+}
+
+/* Experimental diagnostic annotations.
+
+   If ATTRS has an annotation whose value is std::meta::NAME{^^F}, where F
+   is a function template, call F<TARGS...>() and return the text it gives,
+   as std::define_static_string makes it.  If INHERITED, only an annotation
+   whose second member (std::meta::display_as::inherited) is true counts.
+   Returns NULL, saying nothing, if there is no such annotation, the
+   evaluation fails or the text is empty, so that a broken
+   annotation leaves the diagnostic as it would be without it.  The result is
+   only ever used for diagnostics: it never affects what the program means.  */
+
+static bool in_diagnostic_annotation;
+
+/* The functions whose instantiation gave errors that were dropped because
+   it happened while a diagnostic annotation was being evaluated.  */
+
+static GTY(()) vec<tree, va_gc> *silenced_instantiations;
+
+/* Remember that the instantiation of D gave errors nobody saw.  */
+
+void
+note_silenced_instantiation (tree d)
+{
+  vec_safe_push (silenced_instantiations, d);
+}
+
+/* DECL is used by the program: if its instantiation gave errors that were
+   dropped while a diagnostic annotation was evaluated, the program is
+   ill-formed, and nothing else will say so.  */
+
+void
+maybe_diagnose_silenced_instantiation (tree decl)
+{
+  if (!silenced_instantiations || global_dc->m_silence_depth > 0)
+    return;
+  unsigned ix;
+  tree d;
+  FOR_EACH_VEC_SAFE_ELT (silenced_instantiations, ix, d)
+    if (d == decl)
+      {
+	error ("%qD is ill-formed; its errors were not shown because it was "
+	       "first instantiated to evaluate a diagnostic annotation", decl);
+	/* Once: but only after the error, which must not use it either.  */
+	silenced_instantiations->unordered_remove (ix);
+	return;
+      }
+}
+
+const char *
+diagnostic_annotation_text (tree attrs, const char *name, tree targs,
+			    bool inherited)
+{
+  if (!flag_reflection || !std_meta_node || in_diagnostic_annotation
+      || !targs || targs == error_mark_node)
+    return NULL;
+
+  temp_override<bool> guard (in_diagnostic_annotation, true);
+  /* The evaluation may run while another diagnostic is being reported, where
+     a diagnostic of its own would be fatal: drop whatever it reports, and
+     ignore the annotation if that is an error.  */
+  temp_override<int> silence (global_dc->m_silence_depth,
+			      global_dc->m_silence_depth + 1);
+  processing_template_decl_sentinel ptds;
+  cp_evaluated ev;
+  int saved_errorcount = errorcount;
+  int saved_silenced = global_dc->m_silenced_count;
+
+  for (tree a = attrs; (a = lookup_annotation (a)); a = TREE_CHAIN (a))
+    {
+      tree val = TREE_VALUE (TREE_VALUE (a));
+      if (!val || val == error_mark_node || !TREE_TYPE (val)
+	  || !is_std_meta_class (TYPE_MAIN_VARIANT (TREE_TYPE (val)), name))
+	continue;
+      /* An annotation of a class template specialization holds the value
+	 in a TARGET_EXPR.  */
+      if (TREE_CODE (val) == TARGET_EXPR)
+	val = TARGET_EXPR_INITIAL (val);
+      val = cxx_constant_value (val, NULL_TREE, tf_none);
+      if (TREE_CODE (val) != CONSTRUCTOR || CONSTRUCTOR_NELTS (val) < 1)
+	continue;
+      if (inherited
+	  && (CONSTRUCTOR_NELTS (val) < 2
+	      || !integer_onep (CONSTRUCTOR_ELT (val, 1)->value)))
+	continue;
+      tree r = CONSTRUCTOR_ELT (val, 0)->value;
+      if (!r || TREE_CODE (r) != REFLECT_EXPR)
+	continue;
+      tree fn = REFLECT_EXPR_HANDLE (r);
+      if (!fn || !reflection_function_template_p (fn))
+	continue;
+
+      /* A function already found ill-formed stays ignored: its failed
+	 instantiation would otherwise be used as if it had succeeded.  */
+      tree tmpl = OVL_FIRST (MAYBE_BASELINK_FUNCTIONS (fn));
+      bool broken = false;
+      unsigned ix;
+      tree d;
+      FOR_EACH_VEC_SAFE_ELT (silenced_instantiations, ix, d)
+	if (DECL_LANG_SPECIFIC (d) && DECL_TEMPLATE_INFO (d)
+	    && most_general_template (DECL_TI_TEMPLATE (d)) == tmpl
+	    && comp_template_args (INNERMOST_TEMPLATE_ARGS (DECL_TI_ARGS (d)),
+				   INNERMOST_TEMPLATE_ARGS (targs)))
+	  broken = true;
+      if (broken)
+	continue;
+
+      tree id = lookup_template_function (MAYBE_BASELINK_FUNCTIONS (fn),
+					  INNERMOST_TEMPLATE_ARGS (targs));
+      if (id == error_mark_node)
+	continue;
+      releasing_vec no_args;
+      tree call = finish_call_expr (id, &no_args, false, true, tf_none);
+      if (call == error_mark_node)
+	continue;
+
+      /* Let std::define_static_string turn whatever range of char the
+	 function gave into a string with static storage.  */
+      tree dss = lookup_qualified_name (std_node, "define_static_string",
+					LOOK_want::NORMAL, false);
+      if (dss == error_mark_node)
+	continue;
+      releasing_vec dss_args;
+      vec_safe_push (dss_args, call);
+      tree str = finish_call_expr (dss, &dss_args, false, true, tf_none);
+      if (str == error_mark_node)
+	continue;
+      str = cxx_constant_value (str, NULL_TREE, tf_none);
+      if (str == error_mark_node || errorcount != saved_errorcount
+	  || global_dc->m_silenced_count != saved_silenced)
+	continue;
+
+      /* std::define_static_string gives the address of an array whose
+	 initializer is the string.  */
+      tree obj = str;
+      STRIP_NOPS (obj);
+      if (TREE_CODE (obj) == ADDR_EXPR)
+	{
+	  obj = TREE_OPERAND (obj, 0);
+	  if (TREE_CODE (obj) == ARRAY_REF
+	      && integer_zerop (TREE_OPERAND (obj, 1)))
+	    obj = TREE_OPERAND (obj, 0);
+	  if (VAR_P (obj) && DECL_INITIAL (obj)
+	      && TREE_CODE (DECL_INITIAL (obj)) == STRING_CST)
+	    {
+	      const char *text = TREE_STRING_POINTER (DECL_INITIAL (obj));
+	      return *text ? ggc_strdup (text) : NULL;
+	    }
+	}
+      if (const char *s = c_getstr (str))
+	return *s ? ggc_strdup (s) : NULL;
+    }
+  return NULL;
 }
 
 #include "gt-cp-reflect.h"

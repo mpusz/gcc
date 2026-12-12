@@ -1128,7 +1128,12 @@ c_cpp_builtins (cpp_reader *pfile)
 	  cpp_define (pfile, "__cpp_constexpr_virtual_inheritance=202506L");
 	  cpp_define (pfile, "__cpp_expansion_statements=202506L");
 	  if (flag_reflection)
-	    cpp_define (pfile, "__cpp_impl_reflection=202603L");
+	    {
+	      cpp_define (pfile, "__cpp_impl_reflection=202603L");
+	      /* Experimental: std::meta::explain and std::meta::display_as
+		 annotations change diagnostics.  */
+	      cpp_define (pfile, "__cpp_diagnostic_annotations=202612L");
+	    }
 	  else
 	    cpp_warn (pfile, "__cpp_impl_reflection");
 	  cpp_define (pfile, "__cpp_trivial_union=202603L");

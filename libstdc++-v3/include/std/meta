@@ -634,6 +634,19 @@ _GLIBCXX_BEGIN_NAMESPACE_VERSION
       return access_context { _M_scope, __cls };
     }
 
+#if __cpp_diagnostic_annotations
+    // Experimental: annotations that change diagnostics, never meaning.
+    // A concept annotated with explain{^^F} is explained, when it is not
+    // satisfied, by the text F<Args...>() returns, Args being the arguments
+    // of the concept-id.  A class annotated with display_as{^^F} is spelled
+    // in diagnostics as the text F<T>() returns, T being the class.  With
+    // inherited, so is a class derived from it that has no display_as of
+    // its own, T being the derived class.  An empty text leaves the class
+    // spelled as declared.
+    struct explain { info function; };
+    struct display_as { info function; bool inherited = false; };
+#endif
+
   } // namespace meta
 
   // [meta.define.static], promoting to static storage strings

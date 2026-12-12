@@ -8948,6 +8948,12 @@ extern void cxx_print_statistics		(void);
 extern bool maybe_warn_zero_as_null_pointer_constant (tree, location_t);
 extern bool annotation_p			(tree) ATTRIBUTE_PURE;
 extern tree lookup_annotation			(tree);
+extern const char *display_as_text		(tree);
+extern int display_as_suppressed;
+extern void note_silenced_instantiation	(tree);
+extern void maybe_diagnose_silenced_instantiation (tree);
+extern const char *diagnostic_annotation_text	(tree, const char *, tree,
+						 bool = false);
 
 /* in ptree.cc */
 extern void cxx_print_xnode			(FILE *, tree, int);

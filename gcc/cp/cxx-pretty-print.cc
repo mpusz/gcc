@@ -2953,7 +2953,15 @@ pp_cxx_parameter_mapping (cxx_pretty_printer *pp, tree map)
       pp_equal (pp);
       pp_cxx_whitespace (pp);
 
-      if (TYPE_P (arg) || DECL_TEMPLATE_TEMPLATE_PARM_P (arg))
+      /* A class, or a value of a class, spelled by a std::meta::display_as
+	 annotation.  */
+      const char *spelling
+	= (TYPE_P (arg) ? display_as_text (arg)
+	   : (!DECL_TEMPLATE_TEMPLATE_PARM_P (arg) && TREE_TYPE (arg))
+	   ? display_as_text (TREE_TYPE (arg)) : NULL);
+      if (spelling)
+	pp_string (pp, spelling);
+      else if (TYPE_P (arg) || DECL_TEMPLATE_TEMPLATE_PARM_P (arg))
 	pp->type_id (arg);
       else
 	pp->expression (arg);

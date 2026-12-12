@@ -29414,7 +29414,14 @@ instantiate_decl (tree d, bool defer_ok, bool expl_inst_class_mem_p)
       set_instantiating_module (d);
       if (variable_template_p (gen_tmpl))
 	note_vague_linkage_variable (d);
+      int silenced = global_dc->m_silenced_count;
       instantiate_body (td, args, d, false);
+      /* Errors dropped while a diagnostic annotation was evaluated: the
+	 program may still use D, and must hear about them then.  */
+      if (global_dc->m_silence_depth > 0
+	  && global_dc->m_silenced_count != silenced
+	  && TREE_CODE (d) == FUNCTION_DECL)
+	note_silenced_instantiation (d);
     }
 
   pop_deferring_access_checks ();

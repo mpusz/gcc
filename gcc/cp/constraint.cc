@@ -2470,6 +2470,8 @@ get_mapped_args (tree t, tree args)
 }
 
 static void diagnose_atomic_constraint (tree, tree, tree, sat_info);
+static bool maybe_explain_unsatisfied (location_t);
+static location_t get_constraint_error_location (tree);
 
 /* Compute the satisfaction of an atomic constraint.  */
 
@@ -2530,8 +2532,10 @@ satisfy_atom (tree t, tree args, sat_info info)
   if (result == error_mark_node)
     {
       /* If substitution results in an invalid type or expression, the
-	 constraint is not satisfied.  Replay the substitution.  */
-      if (info.diagnose_unsatisfaction_p ())
+	 constraint is not satisfied.  Replay the substitution, unless
+	 the concept explains itself.  */
+      if (info.diagnose_unsatisfaction_p ()
+	  && !maybe_explain_unsatisfied (get_constraint_error_location (t)))
 	tsubst_expr (expr, args, info.complain, info.in_decl);
       return cache.save (inst_cache.save (boolean_false_node));
     }
@@ -3456,6 +3460,108 @@ maybe_diagnose_standard_trait (location_t loc, tree expr)
   return false;
 }
 
+/* The concept-ids whose std::meta::explain message the current diagnosis
+   has given, as TREE_LISTs of the concept template and its arguments.  */
+
+static GTY(()) vec<tree, va_gc> *explained_concept_ids;
+
+/* While non-null, the messages are collected here instead of being given.  */
+
+static vec<const char *> *collected_explanations;
+
+/* The arguments of the concept-id CHECK, whose parameter mapping is MAP, once
+   ARGS (the arguments of the constrained entity) are substituted.  */
+
+static tree
+concept_check_args (tree check, tree map, tree args)
+{
+  tree targs = TREE_OPERAND (check, 1);
+  if (!map)
+    return targs;
+  tree smap = tsubst_parameter_mapping (map, args, tf_none, NULL_TREE);
+  if (smap == error_mark_node)
+    return error_mark_node;
+
+  int depth = 0;
+  for (tree p = smap; p; p = TREE_CHAIN (p))
+    {
+      int level, index;
+      template_parm_level_and_index (TREE_VALUE (p), &level, &index);
+      depth = MAX (depth, level);
+    }
+  tree vec = make_tree_vec (depth);
+  for (int i = 0; i < depth; ++i)
+    TREE_VEC_ELT (vec, i) = make_tree_vec (0);
+  for (tree p = smap; p; p = TREE_CHAIN (p))
+    {
+      int level, index;
+      template_parm_level_and_index (TREE_VALUE (p), &level, &index);
+      tree &lvl = TREE_VEC_ELT (vec, level - 1);
+      if (index >= TREE_VEC_LENGTH (lvl))
+	{
+	  tree grown = make_tree_vec (index + 1);
+	  for (int j = 0; j < TREE_VEC_LENGTH (lvl); ++j)
+	    TREE_VEC_ELT (grown, j) = TREE_VEC_ELT (lvl, j);
+	  lvl = grown;
+	}
+      TREE_VEC_ELT (lvl, index) = TREE_PURPOSE (p);
+    }
+  if (depth == 1)
+    vec = TREE_VEC_ELT (vec, 0);
+  return tsubst_template_args (targs, vec, tf_none, NULL_TREE);
+}
+
+/* Experimental: if the atomic constraint being diagnosed comes from a
+   concept that carries a std::meta::explain annotation, give the concept's
+   message at LOC instead of the details of the atomic constraint, once per
+   concept-id.  Returns true if the atomic constraint needs nothing more.  */
+
+static bool
+maybe_explain_unsatisfied (location_t loc)
+{
+  tree failed = current_failed_constraint;
+  if (!failed)
+    return false;
+  tree constr = TREE_VALUE (failed);
+  if (!constr || constr == error_mark_node)
+    return false;
+  tree args = TREE_PURPOSE (failed);
+
+  for (tree cxt = CONSTR_CONTEXT (constr); cxt; cxt = TREE_CHAIN (cxt))
+    {
+      tree check = TREE_VALUE (cxt);
+      if (!check || DECL_P (check))
+	break;
+      if (!concept_check_p (check))
+	continue;
+      tree tmpl = TREE_OPERAND (check, 0);
+      tree attrs = DECL_ATTRIBUTES (DECL_TEMPLATE_RESULT (tmpl));
+      if (!lookup_annotation (attrs))
+	attrs = DECL_ATTRIBUTES (tmpl);
+      if (!lookup_annotation (attrs))
+	continue;
+      tree targs = concept_check_args (check, TREE_PURPOSE (cxt), args);
+      if (!targs || targs == error_mark_node)
+	continue;
+      for (tree e : explained_concept_ids)
+	if (TREE_PURPOSE (e) == tmpl
+	    && template_args_equal (TREE_VALUE (e), targs))
+	  return true;
+      if (const char *msg = diagnostic_annotation_text (attrs, "explain",
+							targs))
+	{
+	  vec_safe_push (explained_concept_ids, tree_cons (tmpl, targs,
+							   NULL_TREE));
+	  if (collected_explanations)
+	    collected_explanations->safe_push (msg);
+	  else
+	    inform (loc, "%s", msg);
+	  return true;
+	}
+    }
+  return false;
+}
+
 /* Diagnose a substitution failure in the atomic constraint T using ARGS.  */
 
 static void
@@ -3481,7 +3587,10 @@ diagnose_atomic_constraint (tree t, tree args, tree substituted, sat_info info)
   tree expr = ATOMIC_CONSTR_EXPR (t);
   STRIP_ANY_LOCATION_WRAPPER (expr);
 
-  if (TREE_CODE (expr) == REQUIRES_EXPR)
+  if (TREE_CODE (expr) == REQUIRES_EXPR
+      && maybe_explain_unsatisfied (loc))
+    ;
+  else if (TREE_CODE (expr) == REQUIRES_EXPR)
     {
       gcc_checking_assert (info.diagnose_unsatisfaction_p ());
       /* Clear in_decl before replaying the substitution to avoid emitting
@@ -3493,6 +3602,8 @@ diagnose_atomic_constraint (tree t, tree args, tree substituted, sat_info info)
   else if (!same_type_p (TREE_TYPE (substituted), boolean_type_node))
     error_at (loc, "constraint %qE has type %qT, not %<bool%>",
 	      t, TREE_TYPE (substituted));
+  else if (maybe_explain_unsatisfied (loc))
+    ;
   else
     {
       inform (loc, "the expression %qE evaluated to %<false%>", t);
@@ -3556,6 +3667,33 @@ diagnose_constraints (location_t loc, tree t, tree args)
     return;
 
   auto_diagnostic_nesting_level sentinel;
+
+  if (current_constraint_diagnosis_depth == 0 && flag_reflection)
+    {
+      /* Experimental: give the std::meta::explain messages of the
+	 unsatisfied concepts first, before the details of how the
+	 constraints were checked, and whatever their depth.  Replay
+	 satisfaction once silently to find them.  */
+      auto_vec<const char *> msgs;
+      {
+	temp_override<vec<const char *> *> collect (collected_explanations,
+						    &msgs);
+	temp_override<int> depth (concepts_diagnostics_max_depth, INT_MAX);
+	temp_override<bool> exceeded
+	  (concepts_diagnostics_max_depth_exceeded_p,
+	   concepts_diagnostics_max_depth_exceeded_p);
+	temp_override<int> silence (global_dc->m_silence_depth,
+				    global_dc->m_silence_depth + 1);
+	vec_safe_truncate (explained_concept_ids, 0);
+	sat_info quiet (tf_warning_or_error, NULL_TREE, /*diag_unsat=*/true);
+	constraint_satisfaction_value (t, args, quiet);
+      }
+      for (const char *msg : msgs)
+	inform (loc, "%s", msg);
+    }
+
+  if (current_constraint_diagnosis_depth == 0)
+    vec_safe_truncate (explained_concept_ids, 0);
 
   /* Replay satisfaction, but diagnose unsatisfaction.  */
   sat_info noisy (tf_warning_or_error, NULL_TREE, /*diag_unsat=*/true);

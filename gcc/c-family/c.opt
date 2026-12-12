@@ -2007,6 +2007,10 @@ fdiagnostics-show-template-tree
 C++ ObjC++ Var(flag_diagnostics_show_template_tree) Init(0)
 Print hierarchical comparisons when template types are mismatched.
 
+fdiagnostic-display-as
+C++ ObjC++ Var(flag_diagnostic_display_as) Init(1)
+Spell class types in diagnostics as their std::meta::display_as annotations give them (experimental).
+
 fdiagnostics-all-candidates
 C++ ObjC++ Var(flag_diagnostics_all_candidates)
 Note all candidates during overload resolution failure.

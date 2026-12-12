@@ -177,6 +177,8 @@ context::initialize (int n_opts)
   m_last_location = UNKNOWN_LOCATION;
   m_client_aux_data = nullptr;
   m_lock = 0;
+  m_silence_depth = 0;
+  m_silenced_count = 0;
   m_inhibit_notes_p = false;
 
   m_source_printing.colorize_source_p = false;
@@ -1361,6 +1363,20 @@ context::report_diagnostic (diagnostic_info *diagnostic)
   DIAGNOSTICS_LOG_SCOPE_PRINTF0 (logger, "diagnostics::context::report_diagnostic");
 
   enum kind orig_diag_kind = diagnostic->m_kind;
+
+  if (m_silence_depth > 0
+      && diagnostic->m_kind != kind::ice
+      && diagnostic->m_kind != kind::ice_nobt
+      && diagnostic->m_kind != kind::fatal)
+    {
+      if (diagnostic->m_kind == kind::error
+	  || diagnostic->m_kind == kind::sorry
+	  || diagnostic->m_kind == kind::permerror)
+	m_silenced_count++;
+      if (m_logger)
+	m_logger->log_printf ("rejecting: silenced");
+      return false;
+    }
 
   /* Every call to report_diagnostic should be within a
      begin_group/end_group pair so that output formats can reliably

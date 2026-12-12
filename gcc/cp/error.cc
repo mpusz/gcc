@@ -50,7 +50,9 @@ along with GCC; see the file COPYING3.  If not see
    debugger or by the front-end for things like
    __PRETTY_FUNCTION__.  */
 static cxx_pretty_printer actual_pretty_printer;
-static cxx_pretty_printer * const cxx_pp = &actual_pretty_printer;
+/* Not const: display_as_text gives an annotation function, which may itself
+   print types, a printer of its own while cxx_pp is busy.  */
+static cxx_pretty_printer *cxx_pp = &actual_pretty_printer;
 
 /* Translate if being used for diagnostics, but not for dump files or
    __PRETTY_FUNCTION.  */
@@ -942,6 +944,66 @@ class_key_or_enum_as_string (tree t)
 #pragma GCC diagnostic ignored "-Wformat-diag"
 #endif
 
+/* True while cp_printer formats the arguments of a diagnostic: only then do
+   std::meta::display_as annotations change how a type is spelled.  */
+
+static bool cp_printing_diagnostic;
+
+/* While positive, std::meta::display_as annotations are not applied, as in
+   std::meta::display_string_of, which formats with cp_printer too but
+   whose result the program sees.  */
+
+int display_as_suppressed;
+
+/* Experimental: the spelling that a std::meta::display_as annotation of the
+   class type T gives it in diagnostics, or NULL.  */
+
+const char *
+display_as_text (tree t)
+{
+  if (!flag_diagnostic_display_as || !cp_printing_diagnostic
+      || display_as_suppressed || !t || !CLASS_TYPE_P (t))
+    return NULL;
+  t = TYPE_MAIN_VARIANT (t);
+  if (!COMPLETE_TYPE_P (t))
+    return NULL;
+  tree targs = make_tree_vec (1);
+  TREE_VEC_ELT (targs, 0) = t;
+  cxx_pretty_printer own_pp;
+  temp_override<cxx_pretty_printer *> pp_guard (cxx_pp, &own_pp);
+
+  /* An annotation of the class itself; failing that, an inherited one of
+     the nearest public base, breadth first, in declaration order.  Which
+     base wins under multiple inheritance is an open question.  */
+  tree attrs = TYPE_ATTRIBUTES (t);
+  if (lookup_annotation (attrs))
+    if (const char *s = diagnostic_annotation_text (attrs, "display_as",
+						   targs))
+      return s;
+  auto_vec<tree> queue;
+  queue.safe_push (TYPE_BINFO (t));
+  for (unsigned i = 0; i < queue.length (); ++i)
+    {
+      tree binfo = queue[i];
+      if (!binfo)
+	continue;
+      tree base_binfo;
+      for (int j = 0; BINFO_BASE_ITERATE (binfo, j, base_binfo); ++j)
+	{
+	  if (BINFO_BASE_ACCESS (binfo, j) != access_public_node)
+	    continue;
+	  tree battrs = TYPE_ATTRIBUTES (BINFO_TYPE (base_binfo));
+	  if (lookup_annotation (battrs))
+	    if (const char *s = diagnostic_annotation_text (battrs,
+							   "display_as",
+							   targs, true))
+	      return s;
+	  queue.safe_push (base_binfo);
+	}
+    }
+  return NULL;
+}
+
 /* Print out a class declaration T under the control of FLAGS,
    in the form `class foo'.  */
 
@@ -953,6 +1015,13 @@ dump_aggr_type (cxx_pretty_printer *pp, tree t, int flags)
   int tmplate = 0;
 
   pp_cxx_cv_qualifier_seq (pp, t);
+
+  if (const char *s = display_as_text (t))
+    {
+      /* As an identifier, so that it is spaced from what precedes it.  */
+      pp_cxx_ws_string (pp, s);
+      return;
+    }
 
   if (flags & TFF_CLASS_KEY_OR_ENUM)
     pp_cxx_ws_string (pp, variety);
@@ -1332,7 +1401,16 @@ static void
 dump_simple_decl (cxx_pretty_printer *pp, tree t, tree type, int flags)
 {
   if (VAR_P (t) && DECL_NTTP_OBJECT_P (t))
-    return dump_expr (pp, DECL_INITIAL (t), flags);
+    {
+      /* A value of a class type spelled by display_as reads as the
+	 type's spelling, without a trailing {}.  */
+      if (const char *s = display_as_text (TREE_TYPE (t)))
+	{
+	  pp_string (pp, s);
+	  return;
+	}
+      return dump_expr (pp, DECL_INITIAL (t), flags);
+    }
 
   if (TREE_CODE (t) == VAR_DECL
       && DECL_LANG_SPECIFIC (t)
@@ -4615,6 +4693,9 @@ maybe_print_constraint_context (diagnostics::text_sink &text_output)
   if (!current_failed_constraint)
     return;
 
+  /* The parameter mappings are printed here, not by cp_printer.  */
+  temp_override<bool> printing (cp_printing_diagnostic, true);
+
   tree cur = current_failed_constraint;
 
   /* Recursively print nested contexts.  */
@@ -4906,6 +4987,9 @@ append_formatted_chunk (pretty_printer *pp, const char *content)
 void
 cxx_format_postprocessor::handle (pretty_printer *pp)
 {
+  /* The types of %H and %I are printed here, after cp_printer.  */
+  temp_override<bool> printing (cp_printing_diagnostic, true);
+
   /* If we have one of %H and %I, the other should have
      been present.  */
   if (m_type_a.m_tree || m_type_b.m_tree)
@@ -4930,7 +5014,11 @@ cxx_format_postprocessor::handle (pretty_printer *pp)
       const char *type_a_text;
       const char *type_b_text;
 
-      if (comparable_template_types_p (type_a.m_tree, type_b.m_tree))
+      /* A type spelled by a std::meta::display_as annotation is printed
+	 whole: its template arguments might not even appear in it.  */
+      if (comparable_template_types_p (type_a.m_tree, type_b.m_tree)
+	  && !display_as_text (type_a.m_tree)
+	  && !display_as_text (type_b.m_tree))
 	{
 	  type_a_text = type_to_string_with_compare
 	    (type_a.m_tree, type_b.m_tree,
@@ -5061,6 +5149,8 @@ cp_printer (pretty_printer *pp, text_info *text, const char *spec,
 
   if (precision != 0 || wide)
     return false;
+
+  temp_override<bool> printing (cp_printing_diagnostic, true);
 
   switch (*spec)
     {
