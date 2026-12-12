@@ -110,8 +110,13 @@ complete_type (tree type)
        at some point.  */
     return error_mark_node;
 
-  if (type == error_mark_node || COMPLETE_TYPE_P (type))
+  if (type == error_mark_node)
     ;
+  else if (COMPLETE_TYPE_P (type))
+    {
+      if (CLASS_TYPE_P (type))
+	maybe_diagnose_silenced_instantiation (TYPE_MAIN_VARIANT (type));
+    }
   else if (TREE_CODE (type) == ARRAY_TYPE)
     {
       tree t = complete_type (TREE_TYPE (type));

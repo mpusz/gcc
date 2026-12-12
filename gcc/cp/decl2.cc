@@ -6682,7 +6682,7 @@ mark_used (tree decl, tsubst_flags_t complain /* = tf_warning_or_error */)
   if (!DECL_P (decl))
     return true;
 
-  if (TREE_CODE (decl) == FUNCTION_DECL)
+  if (VAR_OR_FUNCTION_DECL_P (decl))
     maybe_diagnose_silenced_instantiation (decl);
 
   /* Set TREE_USED for the benefit of -Wunused.  */

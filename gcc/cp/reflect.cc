@@ -9874,8 +9874,9 @@ reflection_function_template_p (const_tree x)
 
 static bool in_diagnostic_annotation;
 
-/* The functions whose instantiation gave errors that were dropped because
-   it happened while a diagnostic annotation was being evaluated.  */
+/* The functions, variables and classes whose instantiation gave errors that
+   were dropped because it happened while a diagnostic annotation was being
+   evaluated.  */
 
 static GTY(()) vec<tree, va_gc> *silenced_instantiations;
 
@@ -9887,9 +9888,10 @@ note_silenced_instantiation (tree d)
   vec_safe_push (silenced_instantiations, d);
 }
 
-/* DECL is used by the program: if its instantiation gave errors that were
-   dropped while a diagnostic annotation was evaluated, the program is
-   ill-formed, and nothing else will say so.  */
+/* DECL, a function, a variable or a class type, is used by the program: if
+   its instantiation gave errors that were dropped while a diagnostic
+   annotation was evaluated, the program is ill-formed, and nothing else will
+   say so.  */
 
 void
 maybe_diagnose_silenced_instantiation (tree decl)
@@ -9901,8 +9903,14 @@ maybe_diagnose_silenced_instantiation (tree decl)
   FOR_EACH_VEC_SAFE_ELT (silenced_instantiations, ix, d)
     if (d == decl)
       {
-	error ("%qD is ill-formed; its errors were not shown because it was "
-	       "first instantiated to evaluate a diagnostic annotation", decl);
+	if (TYPE_P (decl))
+	  error ("%qT is ill-formed; its errors were not shown because it "
+		 "was first instantiated to evaluate a diagnostic annotation",
+		 decl);
+	else
+	  error ("%qD is ill-formed; its errors were not shown because it "
+		 "was first instantiated to evaluate a diagnostic annotation",
+		 decl);
 	/* Once: but only after the error, which must not use it either.  */
 	silenced_instantiations->unordered_remove (ix);
 	return;
@@ -9959,7 +9967,8 @@ diagnostic_annotation_text (tree attrs, const char *name, tree targs,
       unsigned ix;
       tree d;
       FOR_EACH_VEC_SAFE_ELT (silenced_instantiations, ix, d)
-	if (DECL_LANG_SPECIFIC (d) && DECL_TEMPLATE_INFO (d)
+	if (TREE_CODE (d) == FUNCTION_DECL
+	    && DECL_LANG_SPECIFIC (d) && DECL_TEMPLATE_INFO (d)
 	    && most_general_template (DECL_TI_TEMPLATE (d)) == tmpl
 	    && comp_template_args (INNERMOST_TEMPLATE_ARGS (DECL_TI_ARGS (d)),
 				   INNERMOST_TEMPLATE_ARGS (targs)))

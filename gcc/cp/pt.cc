@@ -12905,8 +12905,8 @@ maybe_diagnose_erroneous_template (tree t)
       }
 }
 
-tree
-instantiate_class_template (tree type)
+static tree
+instantiate_class_template_1 (tree type)
 {
   auto_timevar tv (TV_TEMPLATE_INST);
 
@@ -13436,6 +13436,22 @@ instantiate_class_template (tree type)
     vec_safe_push (keyed_classes, type);
 
   return type;
+}
+
+tree
+instantiate_class_template (tree type)
+{
+  int silenced = global_dc->m_silenced_count;
+  bool was_complete = COMPLETE_OR_OPEN_TYPE_P (type);
+  tree r = instantiate_class_template_1 (type);
+  /* Errors dropped while a diagnostic annotation was evaluated: the
+     program may still use the class, and must hear about them then.  */
+  if (!was_complete
+      && global_dc->m_silence_depth > 0
+      && global_dc->m_silenced_count != silenced
+      && r != error_mark_node)
+    note_silenced_instantiation (type);
+  return r;
 }
 
 tree
@@ -29419,8 +29435,7 @@ instantiate_decl (tree d, bool defer_ok, bool expl_inst_class_mem_p)
       /* Errors dropped while a diagnostic annotation was evaluated: the
 	 program may still use D, and must hear about them then.  */
       if (global_dc->m_silence_depth > 0
-	  && global_dc->m_silenced_count != silenced
-	  && TREE_CODE (d) == FUNCTION_DECL)
+	  && global_dc->m_silenced_count != silenced)
 	note_silenced_instantiation (d);
     }
 
