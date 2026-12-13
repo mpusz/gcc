@@ -2470,7 +2470,7 @@ get_mapped_args (tree t, tree args)
 }
 
 static void diagnose_atomic_constraint (tree, tree, tree, sat_info);
-static bool maybe_explain_unsatisfied (location_t);
+static bool maybe_explain_unsatisfied ();
 static location_t get_constraint_error_location (tree);
 
 /* Compute the satisfaction of an atomic constraint.  */
@@ -2535,7 +2535,7 @@ satisfy_atom (tree t, tree args, sat_info info)
 	 constraint is not satisfied.  Replay the substitution, unless
 	 the concept explains itself.  */
       if (info.diagnose_unsatisfaction_p ()
-	  && !maybe_explain_unsatisfied (get_constraint_error_location (t)))
+	  && !maybe_explain_unsatisfied ())
 	tsubst_expr (expr, args, info.complain, info.in_decl);
       return cache.save (inst_cache.save (boolean_false_node));
     }
@@ -3511,14 +3511,17 @@ concept_check_args (tree check, tree map, tree args)
   return tsubst_template_args (targs, vec, tf_none, NULL_TREE);
 }
 
-/* Experimental: if the atomic constraint being diagnosed comes from a
-   concept that carries a std::meta::explain annotation, give the concept's
-   message at LOC instead of the details of the atomic constraint, once per
-   concept-id.  Returns true if the atomic constraint needs nothing more.  */
+/* Experimental: while the messages are collected, if the atomic constraint
+   being diagnosed comes from a concept that carries a std::meta::explain
+   annotation, collect the concept's message, once per concept-id.  Returns
+   true if the atomic constraint needs nothing more.  The trace itself is
+   unchanged.  */
 
 static bool
-maybe_explain_unsatisfied (location_t loc)
+maybe_explain_unsatisfied ()
 {
+  if (!collected_explanations)
+    return false;
   tree failed = current_failed_constraint;
   if (!failed)
     return false;
@@ -3552,10 +3555,7 @@ maybe_explain_unsatisfied (location_t loc)
 	{
 	  vec_safe_push (explained_concept_ids, tree_cons (tmpl, targs,
 							   NULL_TREE));
-	  if (collected_explanations)
-	    collected_explanations->safe_push (msg);
-	  else
-	    inform (loc, "%s", msg);
+	  collected_explanations->safe_push (msg);
 	  return true;
 	}
     }
@@ -3588,7 +3588,7 @@ diagnose_atomic_constraint (tree t, tree args, tree substituted, sat_info info)
   STRIP_ANY_LOCATION_WRAPPER (expr);
 
   if (TREE_CODE (expr) == REQUIRES_EXPR
-      && maybe_explain_unsatisfied (loc))
+      && maybe_explain_unsatisfied ())
     ;
   else if (TREE_CODE (expr) == REQUIRES_EXPR)
     {
@@ -3602,7 +3602,7 @@ diagnose_atomic_constraint (tree t, tree args, tree substituted, sat_info info)
   else if (!same_type_p (TREE_TYPE (substituted), boolean_type_node))
     error_at (loc, "constraint %qE has type %qT, not %<bool%>",
 	      t, TREE_TYPE (substituted));
-  else if (maybe_explain_unsatisfied (loc))
+  else if (maybe_explain_unsatisfied ())
     ;
   else
     {

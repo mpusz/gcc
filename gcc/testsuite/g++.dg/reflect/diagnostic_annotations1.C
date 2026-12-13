@@ -36,6 +36,6 @@ void
 g ()
 {
   f (1.0); // { dg-error "no matching function" }
-  // { dg-message "'double' takes 8 bytes" "" { target *-*-* } 20 }
+  // { dg-message "'double' takes 8 bytes" "" { target *-*-* } 0 }
   Box<int> b = 42; // { dg-error "type 'box of int' requested" }
 }

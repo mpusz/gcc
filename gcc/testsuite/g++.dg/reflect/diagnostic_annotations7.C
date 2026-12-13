@@ -16,7 +16,7 @@ template<typename T>
 concept HasFoo [[=std::meta::explain{^^no_foo}]] = requires (T t) { t.foo (); };
 
 template<typename T>
-concept HasBar [[=std::meta::explain{^^no_foo}]] = sizeof (typename T::bar) > 0;
+concept HasBar [[=std::meta::explain{^^no_foo}]] = sizeof (typename T::bar) > 0; // { dg-error "is not a class, struct, or union type" }
 
 template<HasFoo T> void f (T) {}
 template<HasBar T> void h (T) {}
