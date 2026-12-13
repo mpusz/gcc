@@ -5429,6 +5429,9 @@ range_label_for_type_mismatch::get_text (unsigned /*range_idx*/) const
   const bool verbose = false;
   const bool show_color = false;
 
+  /* The label is part of a diagnostic.  */
+  temp_override<bool> printing (cp_printing_diagnostic, true);
+
   const char *result;
   if (m_other_type
       && comparable_template_types_p (m_labelled_type, m_other_type))
