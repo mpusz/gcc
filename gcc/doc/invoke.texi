@@ -349,7 +349,8 @@ Objective-C and Objective-C++ Dialects}.
 -fdiagnostics-show-nesting-levels
 -fdiagnostics-minimum-margin-width=@var{width}
 -fdiagnostics-parseable-fixits  -fdiagnostics-generate-patch
--fdiagnostics-show-template-tree  -fno-diagnostic-display-as  -fno-elide-type
+-fdiagnostics-show-template-tree  -fno-diagnostic-display-as
+-fdiagnostic-explain-trace  -fno-elide-type
 -fdiagnostics-path-format=@r{[}none@r{|}separate-events@r{|}inline-events@r{]}
 -fdiagnostics-show-path-depths
 -fno-show-column
@@ -6182,6 +6183,15 @@ In the C++ frontend, with @option{-freflection}, a class type annotated
 with @code{std::meta::display_as@{^^F@}} (an experimental extension) is
 spelled in diagnostics as the text that @code{F<T>()} gives for the type
 @code{T}.  This option prints such types as they are declared instead.
+
+@opindex fdiagnostic-explain-trace
+@opindex fno-diagnostic-explain-trace
+@item -fdiagnostic-explain-trace
+In the C++ frontend, with @option{-freflection}, when a concept annotated
+with @code{std::meta::explain@{^^F@}} (an experimental extension) is not
+satisfied, the text that @code{F} gives is printed first.  When such texts
+cover every failure, they replace the details of how the constraints were
+checked.  This option prints those details too.
 
 @opindex fno-elide-type
 @opindex felide-type

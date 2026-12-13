@@ -2471,6 +2471,7 @@ get_mapped_args (tree t, tree args)
 
 static void diagnose_atomic_constraint (tree, tree, tree, sat_info);
 static bool maybe_explain_unsatisfied ();
+static bool note_unexplained_failure ();
 static location_t get_constraint_error_location (tree);
 
 /* Compute the satisfaction of an atomic constraint.  */
@@ -2497,7 +2498,10 @@ satisfy_atom (tree t, tree args, sat_info info)
       /* If instantiation of the parameter mapping fails, the constraint is
 	 not satisfied.  Replay the substitution.  */
       if (info.diagnose_unsatisfaction_p ())
-	tsubst_parameter_mapping (ATOMIC_CONSTR_MAP (t), args, info);
+	{
+	  note_unexplained_failure ();
+	  tsubst_parameter_mapping (ATOMIC_CONSTR_MAP (t), args, info);
+	}
       if (info.quiet ())
 	/* Since instantiation of the parameter mapping failed, we
 	   want to diagnose potential instability of this satisfaction
@@ -3469,6 +3473,22 @@ static GTY(()) vec<tree, va_gc> *explained_concept_ids;
 
 static vec<const char *> *collected_explanations;
 
+/* Set while the messages are collected when a failure is found that no
+   message covers.  */
+
+static bool collected_unexplained_failure;
+
+/* While the messages are collected, note a failure that no message covers.
+   Returns false.  */
+
+static bool
+note_unexplained_failure ()
+{
+  if (collected_explanations)
+    collected_unexplained_failure = true;
+  return false;
+}
+
 /* The arguments of the concept-id CHECK, whose parameter mapping is MAP, once
    ARGS (the arguments of the constrained entity) are substituted.  */
 
@@ -3514,14 +3534,11 @@ concept_check_args (tree check, tree map, tree args)
 /* Experimental: while the messages are collected, if the atomic constraint
    being diagnosed comes from a concept that carries a std::meta::explain
    annotation, collect the concept's message, once per concept-id.  Returns
-   true if the atomic constraint needs nothing more.  The trace itself is
-   unchanged.  */
+   true if the atomic constraint needs nothing more.  */
 
 static bool
-maybe_explain_unsatisfied ()
+maybe_explain_unsatisfied_1 ()
 {
-  if (!collected_explanations)
-    return false;
   tree failed = current_failed_constraint;
   if (!failed)
     return false;
@@ -3562,6 +3579,20 @@ maybe_explain_unsatisfied ()
   return false;
 }
 
+/* The same, and while the messages are collected, note a failure that no
+   message covers.  */
+
+static bool
+maybe_explain_unsatisfied ()
+{
+  if (!collected_explanations)
+    return false;
+  if (maybe_explain_unsatisfied_1 ())
+    return true;
+  collected_unexplained_failure = true;
+  return false;
+}
+
 /* Diagnose a substitution failure in the atomic constraint T using ARGS.  */
 
 static void
@@ -3571,6 +3602,8 @@ diagnose_atomic_constraint (tree t, tree args, tree substituted, sat_info info)
      the reason.  We should still say why the constraints aren't satisfied.  */
   if (t == error_mark_node)
     {
+      if (collected_explanations)
+	collected_unexplained_failure = true;
       location_t loc;
       if (info.in_decl)
         loc = DECL_SOURCE_LOCATION (info.in_decl);
@@ -3600,8 +3633,12 @@ diagnose_atomic_constraint (tree t, tree args, tree substituted, sat_info info)
       tsubst_requires_expr (expr, args, info);
     }
   else if (!same_type_p (TREE_TYPE (substituted), boolean_type_node))
-    error_at (loc, "constraint %qE has type %qT, not %<bool%>",
-	      t, TREE_TYPE (substituted));
+    {
+      if (collected_explanations)
+	collected_unexplained_failure = true;
+      error_at (loc, "constraint %qE has type %qT, not %<bool%>",
+		t, TREE_TYPE (substituted));
+    }
   else if (maybe_explain_unsatisfied ())
     ;
   else
@@ -3675,9 +3712,11 @@ diagnose_constraints (location_t loc, tree t, tree args)
 	 constraints were checked, and whatever their depth.  Replay
 	 satisfaction once silently to find them.  */
       auto_vec<const char *> msgs;
+      bool unexplained;
       {
 	temp_override<vec<const char *> *> collect (collected_explanations,
 						    &msgs);
+	temp_override<bool> failure (collected_unexplained_failure, false);
 	temp_override<int> depth (concepts_diagnostics_max_depth, INT_MAX);
 	temp_override<bool> exceeded
 	  (concepts_diagnostics_max_depth_exceeded_p,
@@ -3687,9 +3726,17 @@ diagnose_constraints (location_t loc, tree t, tree args)
 	vec_safe_truncate (explained_concept_ids, 0);
 	sat_info quiet (tf_warning_or_error, NULL_TREE, /*diag_unsat=*/true);
 	constraint_satisfaction_value (t, args, quiet);
+	unexplained = collected_unexplained_failure;
       }
       for (const char *msg : msgs)
 	inform (loc, "%s", msg);
+      /* When the messages cover every failure, they replace the details of
+	 how the constraints were checked.  */
+      if (!msgs.is_empty () && !unexplained && !flag_diagnostic_explain_trace)
+	{
+	  vec_safe_truncate (explained_concept_ids, 0);
+	  return;
+	}
     }
 
   if (current_constraint_diagnosis_depth == 0)

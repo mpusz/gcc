@@ -2011,6 +2011,10 @@ fdiagnostic-display-as
 C++ ObjC++ Var(flag_diagnostic_display_as) Init(1)
 Spell class types in diagnostics as their std::meta::display_as annotations give them (experimental).
 
+fdiagnostic-explain-trace
+C++ ObjC++ Var(flag_diagnostic_explain_trace) Init(0)
+Print how constraints were checked also when std::meta::explain messages cover every failure (experimental).
+
 fdiagnostics-all-candidates
 C++ ObjC++ Var(flag_diagnostics_all_candidates)
 Note all candidates during overload resolution failure.
