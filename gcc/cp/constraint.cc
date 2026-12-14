@@ -3705,7 +3705,8 @@ diagnose_constraints (location_t loc, tree t, tree args)
 
   auto_diagnostic_nesting_level sentinel;
 
-  if (current_constraint_diagnosis_depth == 0 && flag_reflection)
+  if (current_constraint_diagnosis_depth == 0 && flag_reflection
+      && flag_diagnostics_explain)
     {
       /* Experimental: give the std::meta::explain messages of the
 	 unsatisfied concepts first, before the details of how the
@@ -3732,7 +3733,7 @@ diagnose_constraints (location_t loc, tree t, tree args)
 	inform (loc, "%s", msg);
       /* When the messages cover every failure, they replace the details of
 	 how the constraints were checked.  */
-      if (!msgs.is_empty () && !unexplained && !flag_diagnostic_explain_trace)
+      if (!msgs.is_empty () && !unexplained)
 	{
 	  vec_safe_truncate (explained_concept_ids, 0);
 	  return;

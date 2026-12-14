@@ -961,7 +961,7 @@ int display_as_suppressed;
 const char *
 display_as_text (tree t)
 {
-  if (!flag_diagnostic_display_as || !cp_printing_diagnostic
+  if (!flag_diagnostics_display_as || !cp_printing_diagnostic
       || display_as_suppressed || !t || !CLASS_TYPE_P (t))
     return NULL;
   t = TYPE_MAIN_VARIANT (t);

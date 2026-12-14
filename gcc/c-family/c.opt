@@ -2007,13 +2007,13 @@ fdiagnostics-show-template-tree
 C++ ObjC++ Var(flag_diagnostics_show_template_tree) Init(0)
 Print hierarchical comparisons when template types are mismatched.
 
-fdiagnostic-display-as
-C++ ObjC++ Var(flag_diagnostic_display_as) Init(1)
+fdiagnostics-display-as
+C++ ObjC++ Var(flag_diagnostics_display_as) Init(1)
 Spell class types in diagnostics as their std::meta::display_as annotations give them (experimental).
 
-fdiagnostic-explain-trace
-C++ ObjC++ Var(flag_diagnostic_explain_trace) Init(0)
-Print how constraints were checked also when std::meta::explain messages cover every failure (experimental).
+fdiagnostics-explain
+C++ ObjC++ Var(flag_diagnostics_explain) Init(1)
+Explain unsatisfied concepts with the messages of their std::meta::explain annotations (experimental).
 
 fdiagnostics-all-candidates
 C++ ObjC++ Var(flag_diagnostics_all_candidates)

@@ -1,6 +1,6 @@
-// -fno-diagnostic-display-as prints types as they are declared.
+// -fno-diagnostics-display-as prints types as they are declared.
 // { dg-do compile { target c++26 } }
-// { dg-additional-options "-freflection -fno-diagnostic-display-as" }
+// { dg-additional-options "-freflection -fno-diagnostics-display-as" }
 
 #include <meta>
 #include <string>
