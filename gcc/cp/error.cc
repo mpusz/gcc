@@ -973,34 +973,50 @@ display_as_text (tree t)
   temp_override<cxx_pretty_printer *> pp_guard (cxx_pp, &own_pp);
 
   /* An annotation of the class itself; failing that, an inherited one of
-     the nearest public base, breadth first, in declaration order.  Which
-     base wins under multiple inheritance is an open question.  */
+     the nearest public bases, breadth first.  If the nearest bases that give
+     a text give different ones, the class is spelled as declared, as an
+     ambiguous name lookup would leave it.  */
   tree attrs = TYPE_ATTRIBUTES (t);
   if (lookup_annotation (attrs))
     if (const char *s = diagnostic_annotation_text (t, attrs, "display_as",
 						   targs))
       return s;
-  auto_vec<tree> queue;
-  queue.safe_push (TYPE_BINFO (t));
-  for (unsigned i = 0; i < queue.length (); ++i)
+  auto_vec<tree> level;
+  if (TYPE_BINFO (t))
+    level.safe_push (TYPE_BINFO (t));
+  while (!level.is_empty ())
     {
-      tree binfo = queue[i];
-      if (!binfo)
-	continue;
-      tree base_binfo;
-      for (int j = 0; BINFO_BASE_ITERATE (binfo, j, base_binfo); ++j)
+      auto_vec<tree> next;
+      const char *found = NULL;
+      bool ambiguous = false;
+      for (unsigned i = 0; i < level.length (); ++i)
 	{
-	  if (BINFO_BASE_ACCESS (binfo, j) != access_public_node)
-	    continue;
-	  tree base = BINFO_TYPE (base_binfo);
-	  tree battrs = TYPE_ATTRIBUTES (base);
-	  if (lookup_annotation (battrs))
-	    if (const char *s = diagnostic_annotation_text (base, battrs,
-							   "display_as",
-							   targs, true))
-	      return s;
-	  queue.safe_push (base_binfo);
+	  tree binfo = level[i];
+	  tree base_binfo;
+	  for (int j = 0; BINFO_BASE_ITERATE (binfo, j, base_binfo); ++j)
+	    {
+	      if (BINFO_BASE_ACCESS (binfo, j) != access_public_node)
+		continue;
+	      tree base = BINFO_TYPE (base_binfo);
+	      tree battrs = TYPE_ATTRIBUTES (base);
+	      if (lookup_annotation (battrs))
+		if (const char *s = diagnostic_annotation_text (base, battrs,
+							       "display_as",
+							       targs, true))
+		  {
+		    if (!found)
+		      found = s;
+		    else if (strcmp (found, s) != 0)
+		      ambiguous = true;
+		    continue;
+		  }
+	      next.safe_push (base_binfo);
+	    }
 	}
+      if (found)
+	return ambiguous ? NULL : found;
+      level.truncate (0);
+      level.safe_splice (next);
     }
   return NULL;
 }
