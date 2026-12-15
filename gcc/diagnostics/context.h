@@ -771,6 +771,14 @@ public:
      own could not be reported.  */
   int m_silence_depth;
   int m_silenced_count;
+  /* Experimental: if set, called with each diagnostic dropped while
+     m_silence_depth is positive, before it is dropped, so that the client can
+     keep what it says.  */
+  void (*m_silenced_callback) (context &, diagnostic_info *);
+  /* Experimental: if set, called whenever the outermost diagnostic group
+     ends, where the client can report diagnostics it deferred while another
+     one was being reported.  */
+  void (*m_end_group_callback) (context &);
 
 private:
   int m_lock;

@@ -179,6 +179,8 @@ context::initialize (int n_opts)
   m_lock = 0;
   m_silence_depth = 0;
   m_silenced_count = 0;
+  m_silenced_callback = nullptr;
+  m_end_group_callback = nullptr;
   m_inhibit_notes_p = false;
 
   m_source_printing.colorize_source_p = false;
@@ -1373,6 +1375,8 @@ context::report_diagnostic (diagnostic_info *diagnostic)
 	  || diagnostic->m_kind == kind::sorry
 	  || diagnostic->m_kind == kind::permerror)
 	m_silenced_count++;
+      if (m_silenced_callback)
+	m_silenced_callback (*this, diagnostic);
       if (m_logger)
 	m_logger->log_printf ("rejecting: silenced");
       return false;
@@ -1859,6 +1863,9 @@ context::end_group ()
     }
   /* We're popping one level, so might need to stop inhibiting notes.  */
   inhibit_notes_in_group (/*inhibit=*/false);
+  if (m_diagnostic_groups.m_group_nesting_depth == 0
+      && m_end_group_callback && m_lock == 0 && m_silence_depth == 0)
+    m_end_group_callback (*this);
 }
 
 void

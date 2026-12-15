@@ -1,5 +1,6 @@
-// The errors of a display_as function are dropped while a diagnostic is
-// printed, but a program that uses the function itself is still rejected.
+// An explain function that is not a constant expression gives no message, so
+// the constraint trace is printed, and the program is ill-formed: the
+// failure is reported with its cause after the diagnostic that needed it.
 // { dg-do compile { target c++26 } }
 // { dg-additional-options "-freflection" }
 
@@ -7,19 +8,17 @@
 #include <string>
 
 template<typename T>
-consteval std::string show ()
-{
-  static_assert (sizeof (T) == 0, "boom");
-  return "Pretty";
-}
+consteval std::string throws () { throw 1; }
 
-struct [[nodiscard]] [[=std::meta::display_as{^^show}]] Widget { int x; };
-Widget make () { return {}; }
+template<typename T>
+concept Big [[=std::meta::explain{^^throws}]] = sizeof (T) > 100; // { dg-error "uncaught exception" }
+// { dg-message "while evaluating 'throws<int>\\(\\)' for the 'std::meta::explain' annotation of" "" { target *-*-* } .-1 }
+// { dg-message "evaluated to 'false'" "" { target *-*-* } .-2 }
+
+template<Big T> void f (T) {}
 
 void
 g ()
 {
-  make (); // { dg-warning "ignoring returned value of type 'Widget'" }
+  f (1); // { dg-error "no matching function" }
 }
-
-constexpr auto n = show<Widget> ().size (); // { dg-error "'consteval std::string show\\(\\) \\\[with T = Widget.*is ill-formed" }

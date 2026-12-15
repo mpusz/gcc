@@ -5825,6 +5825,10 @@ c_parse_final_cleanups (void)
   /* We're done parsing.  */
   at_eof = 1;
 
+  /* Experimental: should a failed evaluation of a diagnostic annotation not
+     be reported yet, report it now.  */
+  report_diagnostic_annotation_failures ();
+
   /* Bad parse errors.  Just forget about it.  */
   if (! global_bindings_p () || current_class_type
       || !vec_safe_is_empty (decl_namespace_list))

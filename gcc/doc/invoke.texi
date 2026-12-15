@@ -6182,14 +6182,17 @@ The parts that differ are highlighted with color (``double'' and
 In the C++ frontend, with @option{-freflection}, a class type annotated
 with @code{std::meta::display_as@{^^F@}} (an experimental extension) is
 spelled in diagnostics as the text that @code{F<T>()} gives for the type
-@code{T}.  This option prints such types as they are declared instead.
+@code{T}.  A call of @code{F} that fails is an error, reported after
+the diagnostic that needed the text.  This option prints such types as they
+are declared instead, and @code{F} is not called.
 
 @opindex fdiagnostics-explain
 @opindex fno-diagnostics-explain
 @item -fno-diagnostics-explain
 In the C++ frontend, with @option{-freflection}, when a concept annotated
 with @code{std::meta::explain@{^^F@}} (an experimental extension) is not
-satisfied, the text that @code{F} gives is printed first.  When such texts
+satisfied, the text that @code{F} gives is printed first; a call of
+@code{F} that fails is an error, reported after that diagnostic.  When such texts
 cover every failure, they replace the details of how the constraints were
 checked.  This option prints the details instead of the texts, as for a
 concept without the annotation.

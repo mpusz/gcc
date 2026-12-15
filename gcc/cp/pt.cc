@@ -29808,6 +29808,28 @@ current_instantiation (void)
   return current_tinst_level;
 }
 
+/* Experimental diagnostic annotations: the current instantiation context,
+   kept alive so that a diagnostic dropped in it can be reported again later,
+   in the same context.  */
+
+struct tinst_level *
+hold_current_instantiation (void)
+{
+  return inc_refcount_use (current_tinst_level);
+}
+
+/* Make LEVEL, which hold_current_instantiation gave, the current
+   instantiation context, and return the previous one; give that back the
+   same way afterwards.  Only diagnostics may be reported meanwhile.  */
+
+struct tinst_level *
+swap_current_instantiation (struct tinst_level *level)
+{
+  struct tinst_level *old = current_tinst_level;
+  current_tinst_level = level;
+  return old;
+}
+
 /* Return TRUE if current_function_decl is being instantiated, false
    otherwise.  */
 

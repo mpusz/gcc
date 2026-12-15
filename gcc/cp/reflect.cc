@@ -32,6 +32,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "gimplify.h" // for unshare_expr
 #include "metafns.h"
 #include "fold-const.h" // for c_getstr
+#include "tree-diagnostic.h" // for diagnostic_info
 
 static tree eval_is_function_type (tree);
 static tree eval_is_object_type (location_t, const constexpr_ctx *, tree,
@@ -9863,20 +9864,164 @@ reflection_function_template_p (const_tree x)
 
 /* Experimental diagnostic annotations.
 
-   If ATTRS has an annotation whose value is std::meta::NAME{^^F}, where F
-   is a function template, call F<TARGS...>() and return the text it gives,
-   as std::define_static_string makes it.  If INHERITED, only an annotation
-   whose second member (std::meta::display_as::inherited) is true counts.
-   Returns NULL, saying nothing, if there is no such annotation, the
-   evaluation fails or the text is empty, so that a broken
-   annotation leaves the diagnostic as it would be without it.  The result is
-   only ever used for diagnostics: it never affects what the program means.  */
+   If ATTRS, the attributes of ANNOTATED, has an annotation whose value is
+   std::meta::NAME{^^F}, where F is a function template, call F<TARGS...>()
+   and return the text it gives, as std::define_static_string makes it.  If
+   INHERITED, only an annotation whose second member
+   (std::meta::display_as::inherited) is true counts.  Returns NULL if there
+   is no such annotation, the text is empty, or the call fails.  The text is
+   only used for diagnostics.
+
+   The function runs while another diagnostic is being reported, where a
+   diagnostic of its own cannot be: whatever it reports is kept, and if the
+   call fails, the program is ill-formed, as it would be had the program
+   called the function itself.  The failure is reported, with what the
+   evaluation reported, once the diagnostic that needed the text is complete
+   (report_diagnostic_annotation_failures).  Meanwhile, and for any later
+   use of the same annotation with the same arguments, the annotation is
+   ignored.  */
 
 static bool in_diagnostic_annotation;
 
+/* A diagnostic that the evaluation of an annotation reported.  */
+
+struct GTY(()) annotation_diagnostic {
+  location_t loc;
+  bool note_p;
+  const char *text;
+  /* The instantiation context it was reported in, for an error.  */
+  struct tinst_level *context;
+};
+
+/* A failed evaluation of an annotation, to be reported.  */
+
+struct GTY(()) annotation_failure {
+  const char *name;
+  /* The declaration or class type that has the annotation.  */
+  tree annotated;
+  /* The template-id of the function called, if it was formed.  */
+  tree fn;
+  location_t use_loc;
+  vec<annotation_diagnostic *, va_gc> *diagnostics;
+};
+
+static GTY(()) vec<annotation_failure *, va_gc> *pending_annotation_failures;
+
+/* The annotation functions that failed, each a TREE_LIST of the function
+   template and its template arguments.  */
+
+static GTY(()) tree failed_annotations;
+
+/* The failure that the evaluation under way would be, while one is.  */
+
+static GTY(()) annotation_failure *current_annotation_failure;
+
+/* Whether the notes that follow the last diagnostic kept belong to it.  */
+
+static bool keep_annotation_notes;
+
+/* The m_silenced_callback of the diagnostics context: keep what DIAGNOSTIC,
+   reported while an annotation is evaluated, says, with where and in which
+   instantiation context, to be reported again.  Only the first error and
+   its notes are kept: the errors after it mostly follow from it, as when a
+   constant evaluation fails because the function's body was ill-formed.
+   Warnings are dropped.  */
+
+static void
+keep_annotation_diagnostic (diagnostics::context &dc,
+			    diagnostics::diagnostic_info *diagnostic)
+{
+  annotation_failure *f = current_annotation_failure;
+  if (!f)
+    return;
+  bool note_p = diagnostic->m_kind == diagnostics::kind::note;
+  if (note_p ? !keep_annotation_notes
+      : (!vec_safe_is_empty (f->diagnostics)
+	 || (diagnostic->m_kind != diagnostics::kind::error
+	     && diagnostic->m_kind != diagnostics::kind::sorry
+	     && diagnostic->m_kind != diagnostics::kind::permerror)))
+    {
+      keep_annotation_notes = false;
+      return;
+    }
+  keep_annotation_notes = true;
+
+  std::unique_ptr<pretty_printer> pp = dc.clone_printer ();
+  pp_show_color (pp.get ()) = false;
+  pp_prefixing_rule (pp.get ()) = DIAGNOSTICS_SHOW_PREFIX_NEVER;
+  diagnostic->m_message.m_data = &diagnostic->m_x_data;
+  pp_format (pp.get (), &diagnostic->m_message);
+  pp_output_formatted_text (pp.get ());
+
+  annotation_diagnostic *d = ggc_cleared_alloc<annotation_diagnostic> ();
+  d->loc = diagnostic_location (diagnostic);
+  d->note_p = note_p;
+  d->text = ggc_strdup (pp_formatted_text (pp.get ()));
+  if (!note_p)
+    d->context = hold_current_instantiation ();
+  vec_safe_push (f->diagnostics, d);
+}
+
+/* The m_end_group_callback of the diagnostics context: report the failed
+   evaluations of annotations, now that no other diagnostic is being
+   reported.  Also called at the end of the translation unit.  */
+
+static void
+report_annotation_failures (diagnostics::context &)
+{
+  report_diagnostic_annotation_failures ();
+}
+
+void
+report_diagnostic_annotation_failures ()
+{
+  static bool reporting;
+  if (reporting || !pending_annotation_failures
+      || pending_annotation_failures->is_empty ())
+    return;
+  temp_override<bool> guard (reporting, true);
+  vec<annotation_failure *, va_gc> *failures = pending_annotation_failures;
+  pending_annotation_failures = NULL;
+  for (annotation_failure *f : failures)
+    {
+      auto_diagnostic_group d;
+      /* The error the evaluation gave, as it gave it, if it gave one.  */
+      for (annotation_diagnostic *diag : f->diagnostics)
+	if (diag->note_p)
+	  inform (diag->loc, "%s", diag->text);
+	else
+	  {
+	    tinst_level *old = swap_current_instantiation (diag->context);
+	    error_at (diag->loc, "%s", diag->text);
+	    swap_current_instantiation (old);
+	  }
+      tree a = f->annotated;
+      if (TYPE_P (a))
+	a = TYPE_NAME (a);
+      location_t loc = DECL_SOURCE_LOCATION (a);
+      if (vec_safe_is_empty (f->diagnostics))
+	{
+	  if (f->fn)
+	    error_at (f->use_loc, "evaluation of %<%E()%> for the "
+		      "%<std::meta::%s%> annotation of %qD failed",
+		      f->fn, f->name, a);
+	  else
+	    error_at (f->use_loc, "evaluation of the %<std::meta::%s%> "
+		      "annotation of %qD failed", f->name, a);
+	  inform (loc, "annotated here");
+	}
+      else if (f->fn)
+	inform (loc, "while evaluating %<%E()%> for the %<std::meta::%s%> "
+		"annotation of %qD", f->fn, f->name, a);
+      else
+	inform (loc, "while evaluating the %<std::meta::%s%> annotation of "
+		"%qD", f->name, a);
+    }
+}
+
 /* The functions, variables and classes whose instantiation gave errors that
-   were dropped because it happened while a diagnostic annotation was being
-   evaluated.  */
+   were dropped because it happened while a diagnostic was being reported,
+   other than those of an annotation's evaluation, which are kept.  */
 
 static GTY(()) vec<tree, va_gc> *silenced_instantiations;
 
@@ -9885,13 +10030,14 @@ static GTY(()) vec<tree, va_gc> *silenced_instantiations;
 void
 note_silenced_instantiation (tree d)
 {
+  if (current_annotation_failure)
+    return;
   vec_safe_push (silenced_instantiations, d);
 }
 
 /* DECL, a function, a variable or a class type, is used by the program: if
-   its instantiation gave errors that were dropped while a diagnostic
-   annotation was evaluated, the program is ill-formed, and nothing else will
-   say so.  */
+   its instantiation gave errors that were dropped, the program is
+   ill-formed, and nothing else will say so.  */
 
 void
 maybe_diagnose_silenced_instantiation (tree decl)
@@ -9905,11 +10051,11 @@ maybe_diagnose_silenced_instantiation (tree decl)
       {
 	if (TYPE_P (decl))
 	  error ("%qT is ill-formed; its errors were not shown because it "
-		 "was first instantiated to evaluate a diagnostic annotation",
+		 "was first instantiated while a diagnostic was reported",
 		 decl);
 	else
 	  error ("%qD is ill-formed; its errors were not shown because it "
-		 "was first instantiated to evaluate a diagnostic annotation",
+		 "was first instantiated while a diagnostic was reported",
 		 decl);
 	/* Once: but only after the error, which must not use it either.  */
 	silenced_instantiations->unordered_remove (ix);
@@ -9917,24 +10063,80 @@ maybe_diagnose_silenced_instantiation (tree decl)
       }
 }
 
+/* Evaluate the annotation function FN, the operand of an annotation of kind
+   NAME, with TARGS, in the evaluation F records.  */
+
+static const char *
+evaluate_diagnostic_annotation (tree fn, tree targs, annotation_failure *f)
+{
+  if (!reflection_function_template_p (fn))
+    {
+      error ("%qE is not a function template", fn);
+      return NULL;
+    }
+  tree id = lookup_template_function (MAYBE_BASELINK_FUNCTIONS (fn),
+				      INNERMOST_TEMPLATE_ARGS (targs));
+  if (id == error_mark_node)
+    return NULL;
+  f->fn = id;
+  releasing_vec no_args;
+  tree call = finish_call_expr (id, &no_args, false, true,
+				tf_warning_or_error);
+  if (call == error_mark_node)
+    return NULL;
+
+  /* Let std::define_static_string turn whatever range of char the
+     function gave into a string with static storage.  */
+  tree dss = lookup_qualified_name (std_node, "define_static_string",
+				    LOOK_want::NORMAL, false);
+  if (dss == error_mark_node)
+    {
+      error ("%<std::define_static_string%> is not declared");
+      return NULL;
+    }
+  releasing_vec dss_args;
+  vec_safe_push (dss_args, call);
+  tree str = finish_call_expr (dss, &dss_args, false, true,
+			       tf_warning_or_error);
+  if (str == error_mark_node)
+    return NULL;
+  str = cxx_constant_value (str, NULL_TREE, tf_warning_or_error);
+  if (str == error_mark_node)
+    return NULL;
+
+  /* std::define_static_string gives the address of an array whose
+     initializer is the string.  */
+  tree obj = str;
+  STRIP_NOPS (obj);
+  if (TREE_CODE (obj) == ADDR_EXPR)
+    {
+      obj = TREE_OPERAND (obj, 0);
+      if (TREE_CODE (obj) == ARRAY_REF
+	  && integer_zerop (TREE_OPERAND (obj, 1)))
+	obj = TREE_OPERAND (obj, 0);
+      if (VAR_P (obj) && DECL_INITIAL (obj)
+	  && TREE_CODE (DECL_INITIAL (obj)) == STRING_CST)
+	return TREE_STRING_POINTER (DECL_INITIAL (obj));
+    }
+  if (const char *s = c_getstr (str))
+    return s;
+  error ("the text of %<%E()%> cannot be read", id);
+  return NULL;
+}
+
 const char *
-diagnostic_annotation_text (tree attrs, const char *name, tree targs,
-			    bool inherited)
+diagnostic_annotation_text (tree annotated, tree attrs, const char *name,
+			    tree targs, bool inherited)
 {
   if (!flag_reflection || !std_meta_node || in_diagnostic_annotation
       || !targs || targs == error_mark_node)
     return NULL;
 
-  temp_override<bool> guard (in_diagnostic_annotation, true);
-  /* The evaluation may run while another diagnostic is being reported, where
-     a diagnostic of its own would be fatal: drop whatever it reports, and
-     ignore the annotation if that is an error.  */
-  temp_override<int> silence (global_dc->m_silence_depth,
-			      global_dc->m_silence_depth + 1);
-  processing_template_decl_sentinel ptds;
-  cp_evaluated ev;
-  int saved_errorcount = errorcount;
-  int saved_silenced = global_dc->m_silenced_count;
+  if (!global_dc->m_silenced_callback)
+    {
+      global_dc->m_silenced_callback = keep_annotation_diagnostic;
+      global_dc->m_end_group_callback = report_annotation_failures;
+    }
 
   for (tree a = attrs; (a = lookup_annotation (a)); a = TREE_CHAIN (a))
     {
@@ -9957,69 +10159,45 @@ diagnostic_annotation_text (tree attrs, const char *name, tree targs,
       if (!r || TREE_CODE (r) != REFLECT_EXPR)
 	continue;
       tree fn = REFLECT_EXPR_HANDLE (r);
-      if (!fn || !reflection_function_template_p (fn))
+      if (!fn)
 	continue;
 
-      /* A function already found ill-formed stays ignored: its failed
-	 instantiation would otherwise be used as if it had succeeded.  */
-      tree tmpl = OVL_FIRST (MAYBE_BASELINK_FUNCTIONS (fn));
-      bool broken = false;
-      unsigned ix;
-      tree d;
-      FOR_EACH_VEC_SAFE_ELT (silenced_instantiations, ix, d)
-	if (TREE_CODE (d) == FUNCTION_DECL
-	    && DECL_LANG_SPECIFIC (d) && DECL_TEMPLATE_INFO (d)
-	    && most_general_template (DECL_TI_TEMPLATE (d)) == tmpl
-	    && comp_template_args (INNERMOST_TEMPLATE_ARGS (DECL_TI_ARGS (d)),
-				   INNERMOST_TEMPLATE_ARGS (targs)))
-	  broken = true;
-      if (broken)
+      /* A function that failed is not called again with the same
+	 arguments: its failed instantiation would otherwise be used as if
+	 it had succeeded.  */
+      tree key = OVL_FIRST (MAYBE_BASELINK_FUNCTIONS (fn));
+      tree args = INNERMOST_TEMPLATE_ARGS (targs);
+      bool failed = false;
+      for (tree t = failed_annotations; t; t = TREE_CHAIN (t))
+	if (TREE_PURPOSE (t) == key && comp_template_args (TREE_VALUE (t), args))
+	  failed = true;
+      if (failed)
 	continue;
 
-      tree id = lookup_template_function (MAYBE_BASELINK_FUNCTIONS (fn),
-					  INNERMOST_TEMPLATE_ARGS (targs));
-      if (id == error_mark_node)
-	continue;
-      releasing_vec no_args;
-      tree call = finish_call_expr (id, &no_args, false, true, tf_none);
-      if (call == error_mark_node)
-	continue;
+      annotation_failure *f = ggc_cleared_alloc<annotation_failure> ();
+      f->name = name;
+      f->annotated = annotated;
+      f->use_loc = input_location;
+      const char *text;
+      int saved_errorcount = errorcount;
+      int saved_silenced = global_dc->m_silenced_count;
+      {
+	temp_override<bool> guard (in_diagnostic_annotation, true);
+	temp_override<int> silence (global_dc->m_silence_depth,
+				    global_dc->m_silence_depth + 1);
+	temp_override<annotation_failure *> keep (current_annotation_failure,
+						  f);
+	temp_override<bool> notes (keep_annotation_notes, false);
+	processing_template_decl_sentinel ptds;
+	cp_evaluated ev;
+	text = evaluate_diagnostic_annotation (fn, targs, f);
+      }
+      if (text && errorcount == saved_errorcount
+	  && global_dc->m_silenced_count == saved_silenced)
+	return *text ? ggc_strdup (text) : NULL;
 
-      /* Let std::define_static_string turn whatever range of char the
-	 function gave into a string with static storage.  */
-      tree dss = lookup_qualified_name (std_node, "define_static_string",
-					LOOK_want::NORMAL, false);
-      if (dss == error_mark_node)
-	continue;
-      releasing_vec dss_args;
-      vec_safe_push (dss_args, call);
-      tree str = finish_call_expr (dss, &dss_args, false, true, tf_none);
-      if (str == error_mark_node)
-	continue;
-      str = cxx_constant_value (str, NULL_TREE, tf_none);
-      if (str == error_mark_node || errorcount != saved_errorcount
-	  || global_dc->m_silenced_count != saved_silenced)
-	continue;
-
-      /* std::define_static_string gives the address of an array whose
-	 initializer is the string.  */
-      tree obj = str;
-      STRIP_NOPS (obj);
-      if (TREE_CODE (obj) == ADDR_EXPR)
-	{
-	  obj = TREE_OPERAND (obj, 0);
-	  if (TREE_CODE (obj) == ARRAY_REF
-	      && integer_zerop (TREE_OPERAND (obj, 1)))
-	    obj = TREE_OPERAND (obj, 0);
-	  if (VAR_P (obj) && DECL_INITIAL (obj)
-	      && TREE_CODE (DECL_INITIAL (obj)) == STRING_CST)
-	    {
-	      const char *text = TREE_STRING_POINTER (DECL_INITIAL (obj));
-	      return *text ? ggc_strdup (text) : NULL;
-	    }
-	}
-      if (const char *s = c_getstr (str))
-	return *s ? ggc_strdup (s) : NULL;
+      failed_annotations = tree_cons (key, args, failed_annotations);
+      vec_safe_push (pending_annotation_failures, f);
     }
   return NULL;
 }

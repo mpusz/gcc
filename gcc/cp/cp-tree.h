@@ -8348,6 +8348,8 @@ extern tree get_mostly_instantiated_function_type (tree);
 extern bool problematic_instantiation_changed	(void);
 extern void record_last_problematic_instantiation (void);
 extern struct tinst_level *current_instantiation(void);
+extern struct tinst_level *hold_current_instantiation (void);
+extern struct tinst_level *swap_current_instantiation (struct tinst_level *);
 extern bool instantiating_current_function_p    (void);
 extern tree maybe_get_template_decl_from_type_decl (tree);
 extern int processing_template_parmlist;
@@ -8952,8 +8954,9 @@ extern const char *display_as_text		(tree);
 extern int display_as_suppressed;
 extern void note_silenced_instantiation	(tree);
 extern void maybe_diagnose_silenced_instantiation (tree);
-extern const char *diagnostic_annotation_text	(tree, const char *, tree,
-						 bool = false);
+extern void report_diagnostic_annotation_failures (void);
+extern const char *diagnostic_annotation_text	(tree, tree, const char *,
+						 tree, bool = false);
 
 /* in ptree.cc */
 extern void cxx_print_xnode			(FILE *, tree, int);

@@ -977,7 +977,7 @@ display_as_text (tree t)
      base wins under multiple inheritance is an open question.  */
   tree attrs = TYPE_ATTRIBUTES (t);
   if (lookup_annotation (attrs))
-    if (const char *s = diagnostic_annotation_text (attrs, "display_as",
+    if (const char *s = diagnostic_annotation_text (t, attrs, "display_as",
 						   targs))
       return s;
   auto_vec<tree> queue;
@@ -992,9 +992,10 @@ display_as_text (tree t)
 	{
 	  if (BINFO_BASE_ACCESS (binfo, j) != access_public_node)
 	    continue;
-	  tree battrs = TYPE_ATTRIBUTES (BINFO_TYPE (base_binfo));
+	  tree base = BINFO_TYPE (base_binfo);
+	  tree battrs = TYPE_ATTRIBUTES (base);
 	  if (lookup_annotation (battrs))
-	    if (const char *s = diagnostic_annotation_text (battrs,
+	    if (const char *s = diagnostic_annotation_text (base, battrs,
 							   "display_as",
 							   targs, true))
 	      return s;

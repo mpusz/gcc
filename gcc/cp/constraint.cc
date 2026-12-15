@@ -3567,8 +3567,8 @@ maybe_explain_unsatisfied_1 ()
 	if (TREE_PURPOSE (e) == tmpl
 	    && template_args_equal (TREE_VALUE (e), targs))
 	  return true;
-      if (const char *msg = diagnostic_annotation_text (attrs, "explain",
-							targs))
+      if (const char *msg = diagnostic_annotation_text (tmpl, attrs,
+							"explain", targs))
 	{
 	  vec_safe_push (explained_concept_ids, tree_cons (tmpl, targs,
 							   NULL_TREE));
