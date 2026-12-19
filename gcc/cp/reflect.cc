@@ -10132,6 +10132,12 @@ diagnostic_annotation_text (tree annotated, tree attrs, const char *name,
       || !targs || targs == error_mark_node)
     return NULL;
 
+  /* A dependent specialization, like the class of a member template named
+     in a candidate's signature, keeps its spelling: the function cannot be
+     called with template parameters for arguments.  */
+  if (any_dependent_template_arguments_p (targs))
+    return NULL;
+
   if (!global_dc->m_silenced_callback)
     {
       global_dc->m_silenced_callback = keep_annotation_diagnostic;
