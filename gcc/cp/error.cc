@@ -5123,6 +5123,9 @@ defer_phase_2_of_type_diff (deferred_printed_type *deferred,
 void
 pp_markup::element_quoted_type::print_type (pp_markup::context &ctxt)
 {
+  /* The type is part of a diagnostic.  */
+  temp_override<bool> printing (cp_printing_diagnostic, true);
+
   const char *highlight_color
     = pp_show_highlight_colors (&ctxt.m_pp) ? m_highlight_color : nullptr;
   const char *result
