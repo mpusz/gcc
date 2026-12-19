@@ -2929,6 +2929,39 @@ pp_cxx_nested_requirement (cxx_pretty_printer *pp, tree t)
 /* Output the "[with ...]" clause for a parameter mapping of an atomic
    constraint.   */
 
+/* Print ARG, the argument of a parameter mapping.  A class, or a value of
+   a class, is spelled by its std::meta::display_as annotation, also as an
+   element of a pack.  */
+
+static void
+pp_cxx_mapped_argument (cxx_pretty_printer *pp, tree arg)
+{
+  if (ARGUMENT_PACK_P (arg))
+    {
+      tree args = ARGUMENT_PACK_ARGS (arg);
+      pp_cxx_left_brace (pp);
+      for (int i = 0; i < TREE_VEC_LENGTH (args); ++i)
+	{
+	  if (i > 0)
+	    pp_cxx_separate_with (pp, ',');
+	  pp_cxx_mapped_argument (pp, TREE_VEC_ELT (args, i));
+	}
+      pp_cxx_right_brace (pp);
+      return;
+    }
+
+  const char *spelling
+    = (TYPE_P (arg) ? display_as_text (arg)
+       : (!DECL_TEMPLATE_TEMPLATE_PARM_P (arg) && TREE_TYPE (arg))
+       ? display_as_text (TREE_TYPE (arg)) : NULL);
+  if (spelling)
+    pp_string (pp, spelling);
+  else if (TYPE_P (arg) || DECL_TEMPLATE_TEMPLATE_PARM_P (arg))
+    pp->type_id (arg);
+  else
+    pp->expression (arg);
+}
+
 void
 pp_cxx_parameter_mapping (cxx_pretty_printer *pp, tree map)
 {
@@ -2953,18 +2986,7 @@ pp_cxx_parameter_mapping (cxx_pretty_printer *pp, tree map)
       pp_equal (pp);
       pp_cxx_whitespace (pp);
 
-      /* A class, or a value of a class, spelled by a std::meta::display_as
-	 annotation.  */
-      const char *spelling
-	= (TYPE_P (arg) ? display_as_text (arg)
-	   : (!DECL_TEMPLATE_TEMPLATE_PARM_P (arg) && TREE_TYPE (arg))
-	   ? display_as_text (TREE_TYPE (arg)) : NULL);
-      if (spelling)
-	pp_string (pp, spelling);
-      else if (TYPE_P (arg) || DECL_TEMPLATE_TEMPLATE_PARM_P (arg))
-	pp->type_id (arg);
-      else
-	pp->expression (arg);
+      pp_cxx_mapped_argument (pp, arg);
 
       if (TREE_CHAIN (p) != NULL_TREE)
 	pp_cxx_separate_with (pp, ';');
