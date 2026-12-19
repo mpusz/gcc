@@ -10135,7 +10135,7 @@ diagnostic_annotation_text (tree annotated, tree attrs, const char *name,
   /* A dependent specialization, like the class of a member template named
      in a candidate's signature, keeps its spelling: the function cannot be
      called with template parameters for arguments.  */
-  if (any_dependent_template_arguments_p (targs))
+  if (uses_template_parms (targs))
     return NULL;
 
   if (!global_dc->m_silenced_callback)
